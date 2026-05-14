@@ -1,0 +1,870 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Argon Browser</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        argon: {
+                            base: '#030712',    /* Very deep blue/black */
+                            surface: '#0f172a', /* Slate 900 */
+                            panel: '#1e293b',   /* Slate 800 */
+                            border: '#334155',  /* Slate 700 */
+                            cyan: '#06b6d4',    /* Primary accent */
+                            blue: '#3b82f6',    /* Secondary accent */
+                            glow: 'rgba(6, 182, 212, 0.5)'
+                        }
+                    },
+                    animation: {
+                        'spin-slow': 'spin 8s linear infinite',
+                        'pulse-glow': 'pulseGlow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                    },
+                    keyframes: {
+                        pulseGlow: {
+                            '0%, 100%': { opacity: 1, filter: 'drop-shadow(0 0 15px var(--argon-glow))' },
+                            '50%': { opacity: .5, filter: 'drop-shadow(0 0 5px var(--argon-glow))' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        :root {
+            --bg-base: #030712;
+            --text-main: #f8fafc;
+        }
+
+        body {
+            background-color: var(--bg-base);
+            color: var(--text-main);
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* Custom Scrollbar for internal pages */
+        .custom-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+        @keyframes slideInUp { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        @keyframes slideInDown { from { transform: translateY(-20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        @keyframes popIn { 0% { transform: scale(0.95); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+        @keyframes bootSequence { 0% { width: 0%; } 50% { width: 70%; } 100% { width: 100%; } }
+
+        .animate-fade-in { animation: fadeIn 0.4s ease-out forwards; }
+        .animate-fade-out { animation: fadeOut 0.4s ease-out forwards; }
+        .animate-slide-up { animation: slideInUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        .animate-slide-down { animation: slideInDown 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        .animate-pop-in { animation: popIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        .animate-boot { animation: bootSequence 1.5s cubic-bezier(0.65, 0, 0.35, 1) forwards; }
+
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.7);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        
+        .markdown-body pre { background: #0f172a; padding: 1rem; border-radius: 0.5rem; overflow-x: auto; margin-top: 0.5rem; margin-bottom: 1rem; border: 1px solid #1e293b; }
+        .markdown-body code { background: #1e293b; padding: 0.125rem 0.25rem; border-radius: 0.25rem; font-family: monospace; font-size: 0.875em; color: #38bdf8;}
+        .markdown-body pre code { background: transparent; padding: 0; color: #e2e8f0; }
+        .markdown-body p { margin-bottom: 1rem; line-height: 1.6; }
+        .markdown-body ul { list-style-type: disc; padding-left: 1.5rem; margin-bottom: 1rem; }
+        .markdown-body ol { list-style-type: decimal; padding-left: 1.5rem; margin-bottom: 1rem; }
+        .markdown-body strong { color: #f8fafc; font-weight: 700; }
+        .markdown-body h1, .markdown-body h2, .markdown-body h3 { color: #f8fafc; font-weight: 800; margin-top: 1.5rem; margin-bottom: 0.75rem; }
+        .markdown-body h1 { font-size: 1.875rem; border-bottom: 1px solid #1e293b; padding-bottom: 0.5rem;}
+        .markdown-body h2 { font-size: 1.5rem; }
+        .markdown-body h3 { font-size: 1.25rem; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+        const UNFRAMEABLE_DOMAINS = [
+            'google.com', 'youtube.com', 'facebook.com', 'twitter.com', 'x.com',
+            'github.com', 'instagram.com', 'linkedin.com', 'reddit.com', 'netflix.com',
+            'amazon.com', 'apple.com', 'microsoft.com', 'discord.com', 'spotify.com',
+            'tiktok.com', 'twitch.tv', 'yahoo.com', 'pinterest.com', 'zoom.us',
+            'chatgpt.com', 'openai.com', 'claude.ai', 'anthropic.com', 'canva.com',
+            'notion.so', 'figma.com', 'slack.com', 'paypal.com', 'stripe.com'
+        ];
+
+        function useLocalStorage(key, initialValue) {
+            const [storedValue, setStoredValue] = useState(() => {
+                if (typeof window === "undefined") return initialValue;
+                try {
+                    const item = window.localStorage.getItem(key);
+                    return item ? JSON.parse(item) : initialValue;
+                } catch (error) {
+                    console.error(error);
+                    return initialValue;
+                }
+            });
+            
+            const setValue = useCallback(value => {
+                try {
+                    setStoredValue(prev => {
+                        const valueToStore = value instanceof Function ? value(prev) : value;
+                        if (typeof window !== "undefined") {
+                            window.localStorage.setItem(key, JSON.stringify(valueToStore));
+                        }
+                        return valueToStore;
+                    });
+                } catch (error) {
+                    console.error(error);
+                }
+            }, [key]);
+            
+            return [storedValue, setValue];
+        }
+
+        const Icon = ({ children, className = "", size = 20, onClick, onContextMenu }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} onClick={onClick} onContextMenu={onContextMenu} style={onClick ? {cursor: 'pointer'} : {}}>
+                {children}
+            </svg>
+        );
+
+        const Ico = {
+            Clock: p => <Icon {...p}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></Icon>,
+            Search: p => <Icon {...p}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></Icon>,
+            X: p => <Icon {...p}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></Icon>,
+            Plus: p => <Icon {...p}><path d="M5 12h14"/><path d="M12 5v14"/></Icon>,
+            ChevronLeft: p => <Icon {...p}><path d="m15 18-6-6 6-6"/></Icon>,
+            ChevronRight: p => <Icon {...p}><path d="m9 18 6-6-6-6"/></Icon>,
+            RotateCw: p => <Icon {...p}><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></Icon>,
+            Shield: p => <Icon {...p}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2-1 4-2 7-2 2.5 0 4.5 1 6.5 2a1 1 0 0 1 1 1z"/></Icon>,
+            Lock: p => <Icon {...p}><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>,
+            Globe: p => <Icon {...p}><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></Icon>,
+            ExternalLink: p => <Icon {...p}><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></Icon>,
+            Sparkles: p => <Icon {...p}><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></Icon>,
+            Star: p => <Icon {...p}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></Icon>,
+            Command: p => <Icon {...p}><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></Icon>,
+            History: p => <Icon {...p}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></Icon>,
+            Bookmark: p => <Icon {...p}><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></Icon>,
+            Trash: p => <Icon {...p}><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></Icon>,
+            MoreVertical: p => <Icon {...p}><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></Icon>,
+            Copy: p => <Icon {...p}><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></Icon>,
+            Settings: p => <Icon {...p}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></Icon>,
+            Terminal: p => <Icon {...p}><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></Icon>,
+            CPU: p => <Icon {...p}><rect width="16" height="16" x="4" y="4" rx="2" ry="2"/><rect width="6" height="6" x="9" y="9" rx="1" ry="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></Icon>
+        };
+
+        const parseAddressBarInput = (input) => {
+            const trimmed = input.trim();
+            if (!trimmed) return 'internal://newtab';
+            if (trimmed.startsWith('internal://')) return trimmed;
+            
+            const urlPattern = /^((https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})([\/\w \.-]*)*\/?)$/i;
+            const isUrl = urlPattern.test(trimmed) || trimmed.startsWith('localhost:') || trimmed.includes(':');
+
+            if (isUrl) {
+                return trimmed.match(/^https?:\/\//i) ? trimmed : `https://${trimmed}`;
+            } else {
+                return `internal://search?q=${encodeURIComponent(trimmed)}`;
+            }
+        };
+
+        const isUnframeableSite = (urlStr) => {
+            if (urlStr.startsWith('internal://')) return false;
+            try {
+                const urlObj = new URL(urlStr);
+                const hostname = urlObj.hostname.toLowerCase();
+                return UNFRAMEABLE_DOMAINS.some(domain => hostname === domain || hostname.endsWith(`.${domain}`));
+            } catch (e) {
+                return false;
+            }
+        };
+
+        const getDomain = (url) => {
+            if(url.startsWith('internal://')) return 'Argon Core';
+            try { return new URL(url).hostname.replace('www.', ''); } 
+            catch(e) { return url; }
+        };
+
+        // Simple Markdown to HTML parser for AI Responses
+        const parseMarkdown = (text) => {
+            let html = text
+                .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>') // Code blocks
+                .replace(/`([^`]+)`/g, '<code>$1</code>') // Inline code
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') // Bold
+                .replace(/\*(.*?)\*/g, '<em>$1</em>') // Italic
+                .replace(/^### (.*$)/gim, '<h3>$1</h3>') // H3
+                .replace(/^## (.*$)/gim, '<h2>$1</h2>') // H2
+                .replace(/^# (.*$)/gim, '<h1>$1</h1>') // H1
+                .replace(/^\> (.*$)/gim, '<blockquote>$1</blockquote>') // Blockquote
+                .replace(/\n\n/g, '</p><p>') // Paragraphs
+            
+            // Handle bullet points (simplified)
+            html = html.replace(/^\- (.*$)/gim, '<li>$1</li>');
+            html = html.replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>'); // Wrap contiguous LIs in UL. Simplistic but works for AI outputs mostly.
+
+            return `<div class="markdown-body"><p>${html}</p></div>`;
+        };
+
+        const ToastContext = React.createContext();
+        const ToastProvider = ({ children }) => {
+            const [toasts, setToasts] = useState([]);
+
+            const addToast = useCallback((message, type = 'info', icon = null) => {
+                const id = Date.now() + Math.random();
+                setToasts(prev => [...prev, { id, message, type, icon }]);
+                setTimeout(() => {
+                    setToasts(prev => prev.filter(t => t.id !== id));
+                }, 4000);
+            }, []);
+
+            return (
+                <ToastContext.Provider value={{ addToast }}>
+                    {children}
+                    <div className="fixed bottom-6 right-6 z-[100] flex flex-col space-y-3 pointer-events-none">
+                        {toasts.map(toast => (
+                            <div key={toast.id} className="animate-slide-up flex items-center space-x-3 glass-panel border border-argon-border text-white px-5 py-3 rounded-xl shadow-2xl pointer-events-auto">
+                                {toast.icon ? toast.icon : (
+                                    <>
+                                        {toast.type === 'success' && <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]"></div>}
+                                        {toast.type === 'info' && <div className="w-2 h-2 rounded-full bg-argon-cyan shadow-[0_0_8px_#06b6d4]"></div>}
+                                        {toast.type === 'error' && <div className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]"></div>}
+                                    </>
+                                )}
+                                <span className="text-sm font-medium tracking-wide">{toast.message}</span>
+                            </div>
+                        ))}
+                    </div>
+                </ToastContext.Provider>
+            );
+        };
+        const useToast = () => React.useContext(ToastContext);
+
+        const ContextMenu = ({ x, y, isOpen, onClose, options }) => {
+            if (!isOpen) return null;
+
+            // Adjust position to stay on screen
+            const style = { top: Math.min(y, window.innerHeight - 200), left: Math.min(x, window.innerWidth - 200) };
+
+            return (
+                <div className="fixed inset-0 z-[150]" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }}>
+                    <div 
+                        className="absolute w-48 glass-panel bg-argon-surface/90 border border-argon-border shadow-2xl rounded-xl py-2 animate-pop-in overflow-hidden"
+                        style={style}
+                        onClick={e => e.stopPropagation()}
+                    >
+                        {options.map((opt, i) => opt === 'divider' ? (
+                            <div key={`div-${i}`} className="h-px bg-argon-border/50 my-1 mx-2" />
+                        ) : (
+                            <button
+                                key={opt.label}
+                                onClick={() => { opt.action(); onClose(); }}
+                                className={`w-full text-left px-4 py-2 text-sm flex items-center space-x-3 hover:bg-argon-panel transition-colors ${opt.danger ? 'text-red-400 hover:bg-red-500/10' : 'text-slate-300 hover:text-white'}`}
+                            >
+                                {opt.icon && <span className="opacity-70">{opt.icon}</span>}
+                                <span>{opt.label}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        
+        const NewTabPage = ({ onNavigate }) => {
+            const [input, setInput] = useState('');
+            const [time, setTime] = useState(new Date());
+
+            useEffect(() => {
+                const timer = setInterval(() => setTime(new Date()), 1000);
+                return () => clearInterval(timer);
+            }, []);
+
+            const quickLinks = [
+                { name: 'Github', url: 'https://github.com', icon: <Ico.Terminal size={24}/> },
+                { name: 'History', url: 'internal://history', icon: <Ico.History size={24}/> },
+                { name: 'Bookmarks', url: 'internal://bookmarks', icon: <Ico.Bookmark size={24}/> },
+                { name: 'Settings', url: 'internal://settings', icon: <Ico.Settings size={24}/> },
+            ];
+
+            return (
+                <div className="flex flex-col items-center justify-center h-full bg-argon-base animate-fade-in text-white relative overflow-hidden">
+                    {/* Argon Core Glow */}
+                    <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-argon-cyan/10 rounded-full blur-[150px] pointer-events-none animate-pulse-glow"></div>
+                    <div className="absolute top-1/3 right-1/4 w-[500px] h-[500px] bg-argon-blue/10 rounded-full blur-[120px] pointer-events-none"></div>
+                    
+                    <div className="w-full max-w-3xl px-6 flex flex-col items-center z-10">
+                        {/* Argon Brand Header */}
+                        <div className="flex flex-col items-center mb-12 select-none group cursor-default">
+                            <div className="relative">
+                                <h1 className="text-[6rem] font-black tracking-tighter leading-none text-transparent bg-clip-text bg-gradient-to-br from-white via-argon-cyan to-argon-blue mb-2 transition-all duration-700 group-hover:scale-105">
+                                    ARGON
+                                </h1>
+                                <div className="absolute -top-4 -right-8 px-2 py-1 bg-argon-cyan/20 border border-argon-cyan/30 text-argon-cyan text-xs font-bold rounded-md animate-pop-in rotate-12">PRO</div>
+                            </div>
+                            <div className="flex items-center space-x-3 text-slate-500 font-semibold tracking-[0.3em] uppercase text-xs mt-2">
+                                <div className="h-px w-8 bg-slate-700"></div>
+                                <span>Ar by chronos / LV</span>
+                                <div className="h-px w-8 bg-slate-700"></div>
+                            </div>
+                        </div>
+
+                        {/* Grand Search Bar */}
+                        <form onSubmit={(e) => { e.preventDefault(); onNavigate(parseAddressBarInput(input)); }} className="w-full relative mb-16 group">
+                            <div className="absolute -inset-1 bg-gradient-to-r from-argon-cyan via-argon-blue to-argon-cyan rounded-2xl opacity-0 group-focus-within:opacity-20 blur-xl transition duration-500"></div>
+                            <div className="relative flex items-center glass-panel rounded-2xl overflow-hidden shadow-2xl shadow-black/50">
+                                <Ico.Search className="absolute left-6 text-slate-400 w-6 h-6 group-focus-within:text-argon-cyan transition-colors" />
+                                <input
+                                    type="text"
+                                    className="w-full pl-16 pr-20 py-5 bg-transparent border-none text-xl text-white focus:ring-0 outline-none placeholder-slate-600 font-medium"
+                                    placeholder="Search the web, ask AI, or enter URL..."
+                                    value={input}
+                                    onChange={(e) => setInput(e.target.value)}
+                                    autoFocus
+                                />
+                                <button type="submit" className="absolute right-3 p-3 bg-white text-black rounded-xl hover:scale-105 active:scale-95 transition-all shadow-lg hover:bg-argon-cyan hover:text-white">
+                                    <Ico.ChevronRight className="w-5 h-5" />
+                                </button>
+                            </div>
+                        </form>
+
+                        {/* Quick Dashboard */}
+                        <div className="grid grid-cols-4 gap-6 w-full max-w-2xl">
+                            {quickLinks.map((site) => (
+                                <button key={site.name} onClick={() => onNavigate(site.url)} className="flex flex-col items-center group">
+                                    <div className="w-16 h-16 rounded-2xl bg-argon-panel border border-argon-border flex items-center justify-center shadow-lg group-hover:bg-argon-surface group-hover:border-argon-cyan/50 group-hover:-translate-y-2 group-hover:shadow-[0_10px_20px_rgba(6,182,212,0.15)] transition-all duration-300">
+                                        <span className="text-slate-400 group-hover:text-argon-cyan transition-colors">
+                                            {site.icon}
+                                        </span>
+                                    </div>
+                                    <span className="mt-4 text-xs font-bold text-slate-500 group-hover:text-slate-300 tracking-wider uppercase transition-colors">
+                                        {site.name}
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                    
+                    {/* Live Clock Corner */}
+                    <div className="absolute bottom-8 right-8 text-right font-mono opacity-50">
+                        <div className="text-2xl font-bold text-white">{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div>
+                        <div className="text-xs text-argon-cyan tracking-widest">{time.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase()}</div>
+                    </div>
+                </div>
+            );
+        };
+
+        const SearchPage = ({ query, apiKey }) => {
+            const [aiResponse, setAiResponse] = useState('');
+            const [loading, setLoading] = useState(false);
+
+            useEffect(() => {
+                if (!apiKey) {
+                    setAiResponse('');
+                    return;
+                }
+                let active = true;
+                setLoading(true);
+                
+                const fetchAI = async () => {
+                    try {
+                        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-preview:generateContent?key=${apiKey}`;
+                        const payload = {
+                            contents: [{ role: 'user', parts: [{ text: query }] }],
+                            systemInstruction: { parts: [{ text: 'You are Argon Core AI. Provide clear, highly structured, beautifully formatted answers.' }] }
+                        };
+                        const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                        
+                        if (!response.ok) throw new Error('API Error');
+                        const data = await response.json();
+                        if (active) setAiResponse(data.candidates?.[0]?.content?.parts?.[0]?.text || "No valid response generated.");
+                    } catch (err) {
+                        if (active) setAiResponse("Failed to connect to Argon Core AI. Please check your API key in settings.");
+                    } finally {
+                        if (active) setLoading(false);
+                    }
+                };
+                fetchAI();
+                return () => { active = false; };
+            }, [query, apiKey]);
+
+            return (
+                <div className="h-full overflow-y-auto custom-scrollbar bg-argon-base p-10 animate-fade-in text-white relative">
+                    <div className="absolute top-0 right-0 p-8 opacity-10 pointer-events-none"><Ico.CPU size={200} /></div>
+                    <div className="max-w-4xl mx-auto relative z-10">
+                        <div className="glass-panel rounded-3xl p-10 mb-8 border border-argon-border shadow-2xl">
+                            <div className="flex items-center space-x-4 mb-8 pb-8 border-b border-argon-border/50">
+                                <div className="p-4 bg-argon-cyan/10 text-argon-cyan rounded-2xl border border-argon-cyan/20">
+                                    <Ico.Sparkles className="w-8 h-8" />
+                                </div>
+                                <div>
+                                    <h2 className="text-2xl font-black tracking-wide">Argon Intelligence</h2>
+                                    <p className="text-slate-400 font-mono text-sm mt-1">&gt; query: "{query}"</p>
+                                </div>
+                            </div>
+                            
+                            <div className="space-y-6">
+                                {!apiKey ? (
+                                    <div className="flex flex-col items-center justify-center py-10 text-center">
+                                        <Ico.Lock size={48} className="text-slate-600 mb-4" />
+                                        <h3 className="text-xl font-bold text-slate-300 mb-2">Core Offline</h3>
+                                        <p className="text-slate-500 max-w-md mx-auto mb-6">Argon AI requires a Gemini API key to process natural language queries.</p>
+                                        <code className="px-4 py-2 bg-argon-panel rounded-lg text-argon-cyan text-sm shadow-inner border border-argon-border">Cmd+K &gt; AI Settings</code>
+                                    </div>
+                                ) : loading ? (
+                                    <div className="space-y-4 animate-pulse">
+                                        <div className="h-4 bg-argon-border rounded-full w-3/4"></div>
+                                        <div className="h-4 bg-argon-border rounded-full w-full"></div>
+                                        <div className="h-4 bg-argon-border rounded-full w-5/6"></div>
+                                        <div className="h-32 bg-argon-border rounded-xl w-full mt-8 opacity-50"></div>
+                                    </div>
+                                ) : (
+                                    <div className="prose prose-invert max-w-none text-slate-300" dangerouslySetInnerHTML={{ __html: parseMarkdown(aiResponse) }}></div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const HistoryPage = ({ history, onNavigate, clearHistory }) => (
+            <div className="h-full overflow-y-auto custom-scrollbar bg-argon-base p-10 text-white">
+                <div className="max-w-4xl mx-auto">
+                    <div className="flex items-center justify-between mb-8">
+                        <div className="flex items-center space-x-4">
+                            <div className="p-3 bg-argon-panel rounded-xl"><Ico.History className="text-slate-300" size={24} /></div>
+                            <h1 className="text-2xl font-bold">Browsing History</h1>
+                        </div>
+                        <button onClick={clearHistory} className="flex items-center space-x-2 px-4 py-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors text-sm font-semibold">
+                            <Ico.Trash size={16} /> <span>Clear All</span>
+                        </button>
+                    </div>
+                    
+                    {history.length === 0 ? (
+                        <div className="text-center py-20 text-slate-500 border-2 border-dashed border-argon-border rounded-2xl">No history found. Start exploring!</div>
+                    ) : (
+                        <div className="space-y-4">
+                            {history.slice().reverse().map((entry, idx) => (
+                                <div key={idx} className="flex items-center justify-between glass-panel p-4 rounded-xl hover:bg-argon-panel transition-colors cursor-pointer group" onClick={() => onNavigate(entry.url)}>
+                                    <div className="flex items-center space-x-4 overflow-hidden">
+                                        <div className="p-2 bg-argon-surface rounded-lg shrink-0"><Ico.Globe size={16} className="text-slate-400" /></div>
+                                        <div className="truncate">
+                                            <h3 className="font-semibold text-slate-200 truncate">{entry.title}</h3>
+                                            <p className="text-xs text-slate-500 font-mono truncate">{entry.url}</p>
+                                        </div>
+                                    </div>
+                                    <div className="text-xs text-slate-500 whitespace-nowrap shrink-0 ml-4 group-hover:text-argon-cyan transition-colors">
+                                        {new Date(entry.timestamp).toLocaleString()}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            </div>
+        );
+
+        const BookmarksPage = ({ bookmarks, onNavigate, removeBookmark }) => (
+            <div className="h-full overflow-y-auto custom-scrollbar bg-argon-base p-10 text-white">
+                <div className="max-w-5xl mx-auto">
+                    <div className="flex items-center space-x-4 mb-8">
+                        <div className="p-3 bg-argon-panel rounded-xl"><Ico.Bookmark className="text-argon-cyan" size={24} /></div>
+                        <h1 className="text-2xl font-bold">Bookmarks Engine</h1>
+                    </div>
+                    
+                    {bookmarks.length === 0 ? (
+                        <div className="text-center py-20 text-slate-500 border-2 border-dashed border-argon-border rounded-2xl">No bookmarks yet. Press Cmd+B to save a page.</div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                            {bookmarks.map((bm, i) => (
+                                <div key={i} className="glass-panel p-5 rounded-2xl hover:-translate-y-1 transition-all group flex flex-col h-32 relative overflow-hidden">
+                                    <div className="absolute top-0 right-0 w-24 h-24 bg-argon-cyan/5 rounded-full blur-xl group-hover:bg-argon-cyan/10 transition-colors"></div>
+                                    <div className="flex justify-between items-start mb-auto relative z-10">
+                                        <div className="flex-1 truncate pr-4">
+                                            <h3 className="font-bold text-slate-200 truncate text-lg cursor-pointer hover:text-argon-cyan" onClick={() => onNavigate(bm.url)}>{bm.title}</h3>
+                                            <p className="text-xs text-slate-500 font-mono truncate mt-1">{bm.url}</p>
+                                        </div>
+                                        <button onClick={(e) => { e.stopPropagation(); removeBookmark(bm.url); }} className="p-2 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg shrink-0 transition-colors">
+                                            <Ico.Trash size={16} />
+                                        </button>
+                                    </div>
+                                    <div className="text-xs text-slate-600 mt-2 flex items-center relative z-10"><Ico.Clock size={12} className="mr-1" /> Added {new Date(bm.timestamp).toLocaleDateString()}</div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            </div>
+        );
+
+        const UnframeablePage = ({ url, onNavigate }) => {
+            const domain = useMemo(() => getDomain(url), [url]);
+            return (
+                <div className="h-full flex flex-col items-center justify-center p-8 bg-argon-base text-center animate-pop-in relative overflow-hidden">
+                    <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMSIgY3k9IjEiIHI9IjEiIGZpbGw9InJnYmEoMjU1LDI1NSwyNTUsMC4wNSkiLz48L3N2Zz4=')] opacity-20"></div>
+                    <div className="z-10 flex flex-col items-center max-w-lg glass-panel p-10 rounded-3xl">
+                        <div className="w-24 h-24 bg-argon-surface border border-argon-border rounded-[2rem] flex items-center justify-center mb-8 shadow-2xl relative rotate-3">
+                            <Ico.Shield className="w-12 h-12 text-argon-cyan" />
+                            <div className="absolute -bottom-2 -right-2 bg-slate-800 p-2 rounded-full border-4 border-argon-panel"><Ico.ExternalLink className="w-4 h-4 text-white" /></div>
+                        </div>
+                        <h2 className="text-3xl font-black text-white mb-3 tracking-tight">Secure Gateway</h2>
+                        <p className="text-slate-400 mb-8 text-sm leading-relaxed">
+                            <strong className="text-argon-cyan bg-argon-cyan/10 px-2 py-1 rounded-md mx-1 font-mono">{domain}</strong> 
+                            utilizes strict X-Frame-Options policies. Argon has intercepted the request to maintain security protocols.
+                        </p>
+                        <div className="flex space-x-4 w-full">
+                            <button onClick={() => onNavigate('internal://newtab')} className="flex-1 px-6 py-4 text-slate-300 font-semibold hover:text-white hover:bg-argon-surface rounded-xl border border-argon-border transition-all">Abort</button>
+                            <a href={url} target="_blank" rel="noreferrer" className="flex-1 group relative flex items-center justify-center space-x-2 px-6 py-4 bg-argon-cyan text-black font-bold rounded-xl hover:bg-cyan-400 active:scale-[0.98] transition-all overflow-hidden shadow-[0_0_20px_rgba(6,182,212,0.3)]">
+                                <span>Launch External</span>
+                                <Ico.ExternalLink className="w-4 h-4" />
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const CommandPalette = ({ isOpen, onClose, onAction, apiKey, setApiKey }) => {
+            const [query, setQuery] = useState('');
+            const inputRef = useRef(null);
+
+            useEffect(() => { if (isOpen) setTimeout(() => inputRef.current?.focus(), 50); else setQuery(''); }, [isOpen]);
+
+            if (!isOpen) return null;
+
+            const commands = [
+                { id: 'newtab', icon: <Ico.Plus/>, label: 'Open New Tab', action: () => onAction('newtab') },
+                { id: 'history', icon: <Ico.History/>, label: 'View History', action: () => onAction('navigate', 'internal://history') },
+                { id: 'bookmarks', icon: <Ico.Bookmark/>, label: 'View Bookmarks', action: () => onAction('navigate', 'internal://bookmarks') },
+                { id: 'close', icon: <Ico.X/>, label: 'Close Current Tab', action: () => onAction('close_current') },
+            ];
+
+            const filtered = commands.filter(c => c.label.toLowerCase().includes(query.toLowerCase()));
+
+            return (
+                <div className="fixed inset-0 z-[200] flex items-start justify-center pt-[15vh]">
+                    <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={onClose}></div>
+                    <div className="relative w-full max-w-2xl bg-argon-surface border border-argon-border rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] flex flex-col overflow-hidden animate-slide-down">
+                        <div className="flex items-center px-4 py-3 border-b border-argon-border">
+                            <Ico.Search className="text-argon-cyan w-5 h-5 mr-3" />
+                            <input ref={inputRef} type="text" value={query} onChange={e => setQuery(e.target.value)} placeholder="Type a command or search..." className="flex-1 bg-transparent border-none text-lg text-white outline-none placeholder-slate-500" />
+                            <div className="px-2 py-1 bg-argon-panel rounded text-xs text-slate-400 font-mono border border-argon-border">ESC</div>
+                        </div>
+                        
+                        <div className="max-h-80 overflow-y-auto custom-scrollbar p-2">
+                            {query === '' && (
+                                <div className="p-4 border-b border-argon-border/50 mb-2">
+                                    <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 flex items-center"><Ico.CPU className="w-3 h-3 mr-2"/> Argon Core Config</h4>
+                                    <div className="flex flex-col space-y-2">
+                                        <label className="text-xs text-slate-400">Gemini API Key (Local Storage)</label>
+                                        <input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="sk-..." className="bg-argon-base border border-argon-border text-slate-300 text-sm rounded-lg focus:border-argon-cyan block w-full p-2.5 outline-none font-mono" />
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="text-xs font-bold text-slate-500 uppercase tracking-widest px-3 py-2">Actions</div>
+                            {filtered.length > 0 ? filtered.map(cmd => (
+                                <button key={cmd.id} onClick={() => { cmd.action(); onClose(); }} className="w-full flex items-center px-3 py-3 rounded-xl hover:bg-argon-panel text-left text-slate-300 hover:text-white transition-colors group">
+                                    <span className="text-slate-500 group-hover:text-argon-cyan mr-3">{cmd.icon}</span>
+                                    <span className="font-medium">{cmd.label}</span>
+                                </button>
+                            )) : (
+                                <div className="px-4 py-6 text-center text-slate-500">No commands found.</div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        function AppContent() {
+            const { addToast } = useToast();
+            
+            // --- Global State ---
+            const [tabs, setTabs] = useLocalStorage('argon_tabs', [{ id: 1, history: ['internal://newtab'], index: 0, title: 'New Tab' }]);
+            const [activeId, setActiveId] = useLocalStorage('argon_active_tab', 1);
+            const [bookmarks, setBookmarks] = useLocalStorage('argon_bookmarks', []);
+            const [historyLog, setHistoryLog] = useLocalStorage('argon_history', []);
+            const [apiKey, setApiKey] = useLocalStorage('argon_api_key', '');
+            
+            // --- Volatile State ---
+            const [urlInput, setUrlInput] = useState('');
+            const [isLoading, setIsLoading] = useState(false);
+            const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
+            const [booting, setBooting] = useState(true);
+            const [ctxMenu, setCtxMenu] = useState({ isOpen: false, x: 0, y: 0, tabId: null });
+            
+            const addressInputRef = useRef(null);
+
+            // Derived State
+            const activeTab = useMemo(() => tabs.find(t => t.id === activeId) || tabs[0], [tabs, activeId]);
+            const currentUrl = activeTab?.history[activeTab.index] || 'internal://newtab';
+            const isBookmarked = bookmarks.some(b => b.url === currentUrl);
+
+            // Boot Sequence
+            useEffect(() => { setTimeout(() => setBooting(false), 1600); }, []);
+
+            // URL Sync & History Logging
+            useEffect(() => {
+                if (currentUrl === 'internal://newtab') setUrlInput('');
+                else if (currentUrl.startsWith('internal://search')) setUrlInput(new URLSearchParams(currentUrl.split('?')[1]).get('q') || '');
+                else setUrlInput(currentUrl);
+
+                if (!currentUrl.startsWith('internal://')) {
+                    setHistoryLog(prev => {
+                        const newEntry = { url: currentUrl, title: activeTab.title, timestamp: Date.now() };
+                        return [...prev.filter(h => h.url !== currentUrl), newEntry].slice(-100); // Keep last 100
+                    });
+                }
+
+                setIsLoading(true);
+                const timer = setTimeout(() => setIsLoading(false), 800);
+                return () => clearTimeout(timer);
+            }, [currentUrl, activeId, activeTab.title, setHistoryLog]);
+
+            // --- Handlers ---
+            const navigate = useCallback((url) => {
+                setTabs(prev => prev.map(t => {
+                    if (t.id !== activeId) return t;
+                    const newHistory = [...t.history.slice(0, t.index + 1), url];
+                    let title = 'Web Page';
+                    if (url === 'internal://newtab') title = 'New Tab';
+                    else if (url === 'internal://history') title = 'History';
+                    else if (url === 'internal://bookmarks') title = 'Bookmarks';
+                    else if (url.startsWith('internal://search')) title = 'Argon AI';
+                    else title = getDomain(url);
+                    return { ...t, history: newHistory, index: newHistory.length - 1, title };
+                }));
+            }, [activeId, setTabs]);
+
+            const handleNewTab = useCallback(() => {
+                const id = Date.now();
+                setTabs(prev => [...prev, { id, history: ['internal://newtab'], index: 0, title: 'New Tab' }]);
+                setActiveId(id);
+            }, [setTabs, setActiveId]);
+
+            const handleCloseTab = useCallback((idToClose, e = null) => {
+                if (e) e.stopPropagation();
+                setTabs(prev => {
+                    if (prev.length === 1) return [{ id: Date.now(), history: ['internal://newtab'], index: 0, title: 'New Tab' }];
+                    const newTabs = prev.filter(t => t.id !== idToClose);
+                    if (activeId === idToClose) setActiveId(newTabs[newTabs.length - 1].id);
+                    return newTabs;
+                });
+            }, [activeId, setTabs, setActiveId]);
+
+            const toggleBookmark = useCallback(() => {
+                if (currentUrl.startsWith('internal://') && !['internal://history', 'internal://bookmarks'].includes(currentUrl)) {
+                    addToast("System pages cannot be bookmarked.", "error"); return;
+                }
+                if (isBookmarked) {
+                    setBookmarks(prev => prev.filter(b => b.url !== currentUrl));
+                    addToast("Removed from bookmarks", "info");
+                } else {
+                    setBookmarks(prev => [...prev, { title: activeTab.title, url: currentUrl, timestamp: Date.now() }]);
+                    addToast("Added to bookmarks", "success");
+                }
+            }, [currentUrl, isBookmarked, activeTab.title, addToast, setBookmarks]);
+
+            // Global Keybinds
+            useEffect(() => {
+                const handleKeyDown = (e) => {
+                    const isCmd = e.metaKey || e.ctrlKey;
+                    if (isCmd && e.key.toLowerCase() === 't') { e.preventDefault(); handleNewTab(); }
+                    if (isCmd && e.key.toLowerCase() === 'w') { e.preventDefault(); handleCloseTab(activeId); }
+                    if (isCmd && e.key.toLowerCase() === 'l') { e.preventDefault(); addressInputRef.current?.focus(); addressInputRef.current?.select(); }
+                    if (isCmd && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleBookmark(); }
+                    if (isCmd && e.key.toLowerCase() === 'k') { e.preventDefault(); setCmdPaletteOpen(v => !v); }
+                    if (e.key === 'Escape') { setCmdPaletteOpen(false); setCtxMenu({isOpen:false, x:0, y:0, tabId:null}); }
+                };
+                window.addEventListener('keydown', handleKeyDown);
+                return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [activeId, handleNewTab, handleCloseTab, toggleBookmark]);
+
+            // Context Menu Actions
+            const openTabContextMenu = (e, id) => {
+                e.preventDefault();
+                setCtxMenu({ isOpen: true, x: e.clientX, y: e.clientY, tabId: id });
+            };
+            const ctxOptions = useMemo(() => {
+                if (!ctxMenu.tabId) return [];
+                const targetTab = tabs.find(t => t.id === ctxMenu.tabId);
+                return [
+                    { label: 'New Tab', icon: <Ico.Plus size={14}/>, action: handleNewTab },
+                    'divider',
+                    { label: 'Duplicate Tab', icon: <Ico.Copy size={14}/>, action: () => {
+                        const newId = Date.now();
+                        setTabs(prev => [...prev, { ...targetTab, id: newId }]);
+                        setActiveId(newId);
+                    }},
+                    { label: 'Copy URL', icon: <Ico.ExternalLink size={14}/>, action: () => {
+                        navigator.clipboard.writeText(targetTab.history[targetTab.index]);
+                        addToast("URL copied to clipboard", "success");
+                    }},
+                    'divider',
+                    { label: 'Close Tab', icon: <Ico.X size={14}/>, action: () => handleCloseTab(ctxMenu.tabId) },
+                    { label: 'Close Other Tabs', danger: true, action: () => {
+                        setTabs(prev => prev.filter(t => t.id === ctxMenu.tabId));
+                        setActiveId(ctxMenu.tabId);
+                    }}
+                ];
+            }, [ctxMenu.tabId, tabs, handleNewTab, handleCloseTab, setTabs, setActiveId, addToast]);
+
+            if (booting) {
+                return (
+                    <div className="flex flex-col items-center justify-center h-screen bg-argon-base text-white">
+                        <Ico.CPU className="w-16 h-16 text-argon-cyan mb-8 animate-pulse-glow" />
+                        <div className="w-64 h-1 bg-argon-panel rounded-full overflow-hidden">
+                            <div className="h-full bg-argon-cyan animate-boot rounded-full shadow-[0_0_10px_#06b6d4]"></div>
+                        </div>
+                        <div className="mt-4 text-xs font-mono text-slate-500 tracking-widest uppercase animate-pulse">Initializing Argon Core...</div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="flex flex-col h-screen bg-argon-base overflow-hidden font-sans text-slate-200" onClick={() => setCtxMenu({isOpen:false, x:0, y:0, tabId:null})}>
+                    
+                    <CommandPalette 
+                        isOpen={cmdPaletteOpen} onClose={() => setCmdPaletteOpen(false)} 
+                        apiKey={apiKey} setApiKey={setApiKey}
+                        onAction={(action, payload) => {
+                            if(action === 'newtab') handleNewTab();
+                            if(action === 'close_current') handleCloseTab(activeId);
+                            if(action === 'navigate') navigate(payload);
+                        }} 
+                    />
+                    
+                    <ContextMenu {...ctxMenu} onClose={() => setCtxMenu(prev => ({...prev, isOpen: false}))} options={ctxOptions} />
+
+                    {/* Argon Tab Strip */}
+                    <div className="flex items-end px-2 pt-2 pb-0 space-x-1 overflow-x-auto no-scrollbar bg-argon-base border-b border-argon-border/50">
+                        {tabs.map((tab) => (
+                            <div
+                                key={tab.id}
+                                onClick={() => setActiveId(tab.id)}
+                                onContextMenu={(e) => openTabContextMenu(e, tab.id)}
+                                className={`flex items-center min-w-[160px] max-w-[240px] px-4 py-2.5 rounded-t-xl text-xs font-semibold cursor-default group transition-all relative border-x border-t ${
+                                    activeId === tab.id
+                                        ? 'bg-argon-surface text-white border-argon-border shadow-[0_-5px_20px_rgba(0,0,0,0.3)] z-10'
+                                        : 'bg-transparent text-slate-500 border-transparent hover:bg-argon-surface/50 hover:text-slate-300'
+                                }`}
+                            >
+                                {tab.title === 'Argon AI' ? <Ico.Sparkles size={14} className="mr-2 text-argon-cyan"/> : 
+                                 tab.history[tab.index].startsWith('https') ? <Ico.Globe size={14} className="mr-2 text-slate-400"/> : 
+                                 <Ico.Clock size={14} className="mr-2"/>}
+                                <span className="truncate flex-1 tracking-wide">{tab.title}</span>
+                                <button onClick={(e) => handleCloseTab(tab.id, e)} className={`ml-2 p-1 rounded-md transition-all ${activeId === tab.id ? 'hover:bg-argon-panel opacity-100' : 'opacity-0 group-hover:opacity-100 hover:bg-argon-panel/50'}`}>
+                                    <Ico.X size={12} />
+                                </button>
+                                {activeId === tab.id && <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-argon-cyan translate-y-[1px] shadow-[0_0_8px_#06b6d4]"></div>}
+                            </div>
+                        ))}
+                        <button onClick={handleNewTab} className="p-2 mb-1 text-slate-500 hover:text-white hover:bg-argon-surface rounded-lg transition-all mx-1">
+                            <Ico.Plus size={16} />
+                        </button>
+                    </div>
+
+                    {/* Argon Nav Bar */}
+                    <div className="flex items-center space-x-3 px-4 py-2.5 bg-argon-surface border-b border-argon-border shadow-md z-20 relative">
+                        {isLoading && <div className="absolute bottom-0 left-0 h-[1px] bg-argon-cyan w-full origin-left animate-boot shadow-[0_0_5px_#06b6d4]"></div>}
+
+                        <div className="flex items-center space-x-1">
+                            <button disabled={activeTab.index === 0} onClick={() => setTabs(prev => prev.map(t => t.id === activeId ? { ...t, index: t.index - 1 } : t))} className="p-2 rounded-lg text-slate-400 hover:bg-argon-panel hover:text-white disabled:opacity-30 transition-colors">
+                                <Ico.ChevronLeft size={20} />
+                            </button>
+                            <button disabled={activeTab.index === activeTab.history.length - 1} onClick={() => setTabs(prev => prev.map(t => t.id === activeId ? { ...t, index: t.index + 1 } : t))} className="p-2 rounded-lg text-slate-400 hover:bg-argon-panel hover:text-white disabled:opacity-30 transition-colors">
+                                <Ico.ChevronRight size={20} />
+                            </button>
+                            <button onClick={() => navigate(currentUrl)} className="p-2 rounded-lg text-slate-400 hover:bg-argon-panel hover:text-white transition-colors">
+                                <Ico.RotateCw size={18} />
+                            </button>
+                        </div>
+
+                        <form onSubmit={(e) => { e.preventDefault(); navigate(parseAddressBarInput(urlInput)); }} className="flex-1 max-w-5xl mx-auto">
+                            <div className="relative flex items-center bg-argon-base border border-argon-border rounded-xl px-4 py-1.5 focus-within:bg-argon-base focus-within:border-argon-cyan/50 focus-within:shadow-[0_0_15px_rgba(6,182,212,0.1)] transition-all">
+                                {currentUrl.startsWith('https') ? <Ico.Lock size={14} className="text-emerald-400 mr-3 shrink-0" /> : 
+                                 currentUrl.startsWith('internal://') ? <Ico.Shield size={14} className="text-argon-cyan mr-3 shrink-0" /> :
+                                 <Ico.Search size={14} className="text-slate-500 mr-3 shrink-0" />}
+                                
+                                <input
+                                    ref={addressInputRef}
+                                    type="text"
+                                    value={urlInput}
+                                    onChange={(e) => setUrlInput(e.target.value)}
+                                    className="w-full bg-transparent border-none outline-none text-sm text-slate-200 placeholder-slate-600 font-medium py-1"
+                                    placeholder="Search with Argon AI or enter address"
+                                />
+                                
+                                <button type="button" onClick={toggleBookmark} className={`ml-2 p-1.5 rounded-md transition-colors ${isBookmarked ? 'text-argon-cyan hover:bg-argon-panel' : 'text-slate-500 hover:bg-argon-panel hover:text-slate-300'}`}>
+                                    <Ico.Star size={16} fill={isBookmarked ? "currentColor" : "none"} />
+                                </button>
+                            </div>
+                        </form>
+
+                        <div className="flex items-center space-x-1">
+                            <button onClick={() => setCmdPaletteOpen(true)} className="p-2 rounded-lg text-slate-400 hover:bg-argon-panel hover:text-white transition-colors flex items-center space-x-2 border border-transparent hover:border-argon-border">
+                                <Ico.Command size={18} /> <span className="text-xs font-mono bg-argon-base px-1.5 rounded text-slate-500 border border-argon-border">Cmd+K</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Render Viewport */}
+                    <div className="flex-1 relative bg-white overflow-hidden">
+                        {currentUrl === 'internal://newtab' ? (
+                            <NewTabPage onNavigate={navigate} />
+                        ) : currentUrl === 'internal://history' ? (
+                            <HistoryPage history={historyLog} onNavigate={navigate} clearHistory={() => { setHistoryLog([]); addToast("History cleared"); }} />
+                        ) : currentUrl === 'internal://bookmarks' ? (
+                            <BookmarksPage bookmarks={bookmarks} onNavigate={navigate} removeBookmark={(url) => { setBookmarks(p => p.filter(b=>b.url !== url)); addToast("Bookmark removed"); }} />
+                        ) : currentUrl.startsWith('internal://search') ? (
+                            <SearchPage query={new URLSearchParams(currentUrl.split('?')[1]).get('q')} apiKey={apiKey} />
+                        ) : isUnframeableSite(currentUrl) ? (
+                            <UnframeablePage url={currentUrl} onNavigate={navigate} />
+                        ) : (
+                            <iframe
+                                key={currentUrl}
+                                src={currentUrl}
+                                className="w-full h-full border-none bg-white animate-fade-in"
+                                title="Argon Viewport"
+                                sandbox="allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts allow-same-origin"
+                                allow="geolocation; microphone; camera; midi; encrypted-media;"
+                            />
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        const App = () => (
+            <ToastProvider>
+                <AppContent />
+            </ToastProvider>
+        );
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>

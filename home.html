@@ -1,0 +1,1166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chronos Social App</title>
+    <!-- Tailwind CSS for Styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <!-- Babel to translate the React code so the browser can read it -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Google Identity Services -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    
+    <style>
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #374151; border-radius: 20px; }
+    </style>
+</head>
+<body class="bg-black text-white selection:bg-blue-500 selection:text-white">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // Local Storage Helper to save data directly to your computer
+        const loadLocal = (key, defaultVal) => {
+            const stored = localStorage.getItem(key);
+            return stored ? JSON.parse(stored) : defaultVal;
+        };
+
+        function parseJwt(token) {
+            try {
+                var base64Url = token.split('.')[1];
+                var base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+                var jsonPayload = decodeURIComponent(window.atob(base64).split('').map(function(c) {
+                    return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+                }).join(''));
+                return JSON.parse(jsonPayload);
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function App() {
+            const AVAILABLE_TAGS = ['Gaming', 'Cooking', 'Life', 'Sports', 'Tech', 'Art', 'Music', 'Science'];
+            
+            // Multiple Accounts State
+            const [localAccounts, setLocalAccounts] = useState(() => loadLocal('chronos_accounts', []));
+            const [activeUid, setActiveUid] = useState(() => loadLocal('chronos_active_uid', null));
+            const user = { uid: activeUid || 'guest' };
+
+            // Profile (Loaded dynamically based on active user)
+            const [profile, setProfile] = useState(() => {
+                if (activeUid) return loadLocal(`chronos_profile_${activeUid}`, { name: '', handle: '', isVerified: true, following: [], interests: [], pfp: '', bookmarks: [], dmPermission: 'everyone', safeMode: true });
+                return { name: '', handle: '', isVerified: true, following: [], interests: [], pfp: '', bookmarks: [], dmPermission: 'everyone', safeMode: true };
+            });
+
+            // Update profile when active account switches
+            useEffect(() => {
+                if (activeUid) {
+                    setProfile(loadLocal(`chronos_profile_${activeUid}`, { name: '', handle: '', isVerified: true, following: [], interests: [], pfp: '', bookmarks: [], dmPermission: 'everyone', safeMode: true }));
+                }
+            }, [activeUid]);
+
+            const [posts, setPosts] = useState(() => {
+                const saved = loadLocal('chronos_posts', null);
+                if (saved && saved.length > 0) return saved;
+                return [{
+                    id: 'welcome-post',
+                    shortCode: 'CHRONO',
+                    text: 'Welcome to Chronos! This is your local version. Posts you make here will save automatically to your browser.',
+                    tag: 'Tech',
+                    authorId: 'system',
+                    authorName: 'Chronos System',
+                    authorHandle: 'system',
+                    authorPfp: '',
+                    isVerified: true,
+                    likes: 1337,
+                    likedBy: [],
+                    comments: [],
+                    timestamp: Date.now()
+                }];
+            });
+            
+            // Mock directory of users to test search and follow features
+            const [allUsers] = useState([
+                { id: 'system', name: 'Chronos System', handle: 'system', pfp: '', isVerified: true },
+                { id: 'bot-1', name: 'Tech Guru', handle: 'techguru', pfp: '', isVerified: true },
+                { id: 'bot-2', name: 'Chef Mario', handle: 'mario_cooks', pfp: '', isVerified: false },
+                { id: 'bot-3', name: 'GamerX', handle: 'gamerx', pfp: '', isVerified: true }
+            ]);
+
+            // Combined users for search and DMs
+            const combinedUsers = React.useMemo(() => [...allUsers, ...localAccounts], [allUsers, localAccounts]);
+
+            // Editor & UI States
+            const [newPostText, setNewPostText] = useState('');
+            const [selectedImage, setSelectedImage] = useState(null);
+            const [selectedPostTag, setSelectedPostTag] = useState('');
+            const [showSettings, setShowSettings] = useState(false);
+            const [showOnboarding, setShowOnboarding] = useState(false);
+            const [tempName, setTempName] = useState(profile.name || '');
+            const [tempPfp, setTempPfp] = useState(profile.pfp || '');
+            const [tempInterests, setTempInterests] = useState(profile.interests || []);
+            const [activeCommentsPost, setActiveCommentsPost] = useState(null);
+            const [commentText, setCommentText] = useState('');
+            const [searchQuery, setSearchQuery] = useState('');
+            const [activeTab, setActiveTab] = useState('explore'); 
+            const [copiedPostId, setCopiedPostId] = useState(null); // Added state for copy feedback
+            const [viewedHashtag, setViewedHashtag] = useState(null);
+            
+            // New messaging states
+            const [messages, setMessages] = useState(() => loadLocal('chronos_messages', {}));
+            const [activeConversation, setActiveConversation] = useState(null);
+            const [dmText, setDmText] = useState('');
+            const [dmRecipientHandle, setDmRecipientHandle] = useState('');
+
+            // Check if the URL has a specific post hash on load (e.g., #CHRONO)
+            const [viewedPostHash, setViewedPostHash] = useState(() => window.location.hash.replace('#', ''));
+
+            // Handle Google Login Initialization
+            useEffect(() => {
+                if (!activeUid && window.google) {
+                    window.google.accounts.id.initialize({
+                        client_id: "296481234100-mv7jkghg8fl5vqg13avaa4onk9t1r99r.apps.googleusercontent.com",
+                        callback: handleGoogleResponse
+                    });
+                    window.google.accounts.id.renderButton(
+                        document.getElementById("google-button-div"),
+                        { theme: "outline", size: "large", type: "standard", shape: "pill" }
+                    );
+                }
+            }, [activeUid]);
+
+            const handleGoogleResponse = (response) => {
+                const payload = parseJwt(response.credential);
+                if (!payload) return;
+                
+                const newUid = payload.sub;
+                const newHandle = payload.email.split('@')[0].replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+                
+                // Initialize profile if new
+                let userProfile = loadLocal(`chronos_profile_${newUid}`, null);
+                if (!userProfile) {
+                    userProfile = {
+                        name: payload.name,
+                        handle: newHandle,
+                        isVerified: true,
+                        following: [],
+                        interests: ['Tech', 'Life'], 
+                        pfp: payload.picture,
+                        bookmarks: [],
+                        dmPermission: 'everyone',
+                        safeMode: true
+                    };
+                    localStorage.setItem(`chronos_profile_${newUid}`, JSON.stringify(userProfile));
+                }
+                
+                // Add to local accounts list
+                setLocalAccounts(prev => {
+                    const exists = prev.find(a => a.uid === newUid);
+                    if (exists) return prev;
+                    const updated = [...prev, { uid: newUid, name: payload.name, handle: newHandle, pfp: payload.picture }];
+                    localStorage.setItem('chronos_accounts', JSON.stringify(updated));
+                    return updated;
+                });
+
+                localStorage.setItem('chronos_active_uid', newUid);
+                setActiveUid(newUid);
+                setShowOnboarding(false); 
+            };
+
+            const createLocalAccount = () => {
+                const newUid = 'local_' + Math.random().toString(36).substring(2, 10);
+                localStorage.setItem('chronos_active_uid', newUid);
+                setActiveUid(newUid);
+                setShowOnboarding(true);
+            };
+
+            const switchAccount = (targetUid) => {
+                localStorage.setItem('chronos_active_uid', targetUid);
+                setActiveUid(targetUid);
+                setActiveTab('explore');
+            };
+
+            const logOut = () => {
+                localStorage.removeItem('chronos_active_uid');
+                setActiveUid(null);
+            };
+
+            // Handle Hash Changes for Shared URLs
+            useEffect(() => {
+                const handleHashChange = () => {
+                    setViewedPostHash(window.location.hash.replace('#', ''));
+                };
+                window.addEventListener('hashchange', handleHashChange);
+                return () => window.removeEventListener('hashchange', handleHashChange);
+            }, []);
+
+            // Save to Local Storage whenever data changes
+            useEffect(() => {
+                if (activeUid) {
+                    localStorage.setItem(`chronos_profile_${activeUid}`, JSON.stringify(profile));
+                    
+                    // Also update the short version in localAccounts
+                    setLocalAccounts(prev => {
+                        const updated = prev.map(a => a.uid === activeUid ? { ...a, name: profile.name, handle: profile.handle, pfp: profile.pfp } : a);
+                        if (!prev.find(a => a.uid === activeUid) && profile.name) {
+                            updated.push({ uid: activeUid, name: profile.name, handle: profile.handle, pfp: profile.pfp });
+                        }
+                        localStorage.setItem('chronos_accounts', JSON.stringify(updated));
+                        return updated;
+                    });
+                }
+            }, [profile, activeUid]);
+
+            useEffect(() => {
+                localStorage.setItem('chronos_posts', JSON.stringify(posts));
+            }, [posts]);
+
+            useEffect(() => {
+                localStorage.setItem('chronos_messages', JSON.stringify(messages));
+            }, [messages]);
+
+            // Trigger Onboarding if no name is set
+            useEffect(() => {
+                if (activeUid && (!profile.name || profile.interests.length === 0)) {
+                    setShowOnboarding(true);
+                }
+            }, [activeUid, profile.name]);
+
+            const renderPostText = (text) => {
+                if (!text) return null;
+                
+                let processedText = text;
+                if (profile.safeMode !== false) {
+                    const badWords = ['hate', 'stupid', 'idiot', 'ugly', 'dumb'];
+                    const regex = new RegExp(`\\b(${badWords.join('|')})\\b`, 'gi');
+                    processedText = text.replace(regex, '***');
+                }
+
+                const parts = processedText.split(/(#[a-z0-9_]+)/gi);
+                return parts.map((part, i) => {
+                    if (part.match(/^#[a-z0-9_]+$/i)) {
+                        return (
+                            <span 
+                                key={i} 
+                                onClick={(e) => { 
+                                    e.stopPropagation(); 
+                                    setViewedHashtag(part.toLowerCase()); 
+                                    setViewedPostHash(''); 
+                                }} 
+                                className="text-blue-400 hover:underline cursor-pointer font-medium"
+                            >
+                                {part}
+                            </span>
+                        );
+                    }
+                    return <span key={i}>{part}</span>;
+                });
+            };
+
+            const renderAvatar = (src, initial, sizeClasses = "w-10 h-10 text-sm") => {
+                if (src) return <img src={src} alt="avatar" className={`${sizeClasses} rounded-full object-cover flex-shrink-0`} />;
+                return <div className={`${sizeClasses} rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center font-bold text-white flex-shrink-0`}>{initial || 'U'}</div>;
+            };
+
+            const handleImageSelect = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onloadend = () => setSelectedImage(reader.result);
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const handlePfpSelect = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onloadend = () => setTempPfp(reader.result);
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const toggleTempInterest = (tag) => {
+                setTempInterests(prev => prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]);
+            };
+
+            const completeOnboarding = () => {
+                if (tempInterests.length === 0) return;
+                const defaultName = tempName.trim() || 'New User';
+                const newProfile = { 
+                    ...profile, 
+                    name: defaultName, 
+                    handle: defaultName.toLowerCase().replace(/\s/g, ''),
+                    interests: tempInterests, 
+                    pfp: tempPfp 
+                };
+                setProfile(newProfile);
+                setShowOnboarding(false);
+            };
+
+            const handlePostSubmit = (e) => {
+                e.preventDefault();
+                if (!newPostText.trim()) return;
+                
+                // Generate a random 6-character alphanumeric string for the URL
+                const generatedCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+                const newPost = {
+                    id: Date.now().toString(),
+                    shortCode: generatedCode,
+                    text: newPostText.trim(),
+                    imageUrl: selectedImage,
+                    tag: selectedPostTag,
+                    authorId: user.uid,
+                    authorName: profile.name,
+                    authorHandle: profile.handle,
+                    authorPfp: profile.pfp || null,
+                    isVerified: profile.isVerified,
+                    likes: 0,
+                    likedBy: [],
+                    comments: [],
+                    timestamp: Date.now(),
+                };
+                
+                setPosts([newPost, ...posts]);
+                setNewPostText('');
+                setSelectedImage(null);
+                setSelectedPostTag('');
+            };
+
+            const handleDeletePost = (postId) => {
+                if (window.confirm("Are you sure you want to delete this post?")) {
+                    setPosts(posts.filter(post => post.id !== postId));
+                }
+            };
+
+            const updateProfile = () => {
+                if (!tempName.trim()) return;
+                const newHandle = tempName.trim().toLowerCase().replace(/\s/g, '');
+                setProfile(prev => ({ ...prev, name: tempName.trim(), handle: newHandle, pfp: tempPfp }));
+                setShowSettings(false);
+            };
+
+            const toggleFollow = (targetUserId) => {
+                if (targetUserId === user.uid) return;
+                const isFollowing = profile.following?.includes(targetUserId);
+                const newFollowing = isFollowing 
+                    ? profile.following.filter(id => id !== targetUserId)
+                    : [...(profile.following || []), targetUserId];
+                setProfile(prev => ({ ...prev, following: newFollowing }));
+            };
+
+            const handleBookmark = (postId) => {
+                const currentBookmarks = profile.bookmarks || [];
+                const isBookmarked = currentBookmarks.includes(postId);
+                const newBookmarks = isBookmarked
+                    ? currentBookmarks.filter(id => id !== postId)
+                    : [...currentBookmarks, postId];
+                setProfile(prev => ({ ...prev, bookmarks: newBookmarks }));
+            };
+
+            const handleAddComment = (postId) => {
+                if (!commentText.trim()) return;
+                setPosts(posts.map(post => {
+                    if (post.id === postId) {
+                        return {
+                            ...post,
+                            comments: [...(post.comments || []), {
+                                authorName: profile.name,
+                                text: commentText,
+                                timestamp: Date.now()
+                            }]
+                        };
+                    }
+                    return post;
+                }));
+                setCommentText('');
+            };
+
+            const handleLike = (postId) => {
+                setPosts(posts.map(post => {
+                    if (post.id === postId) {
+                        const likedBy = post.likedBy || [];
+                        const hasLiked = likedBy.includes(user.uid);
+                        
+                        // Toggle like status
+                        if (hasLiked) {
+                            return { 
+                                ...post, 
+                                likes: Math.max(0, (post.likes || 1) - 1), 
+                                likedBy: likedBy.filter(id => id !== user.uid) 
+                            };
+                        } else {
+                            return { 
+                                ...post, 
+                                likes: (post.likes || 0) + 1, 
+                                likedBy: [...likedBy, user.uid] 
+                            };
+                        }
+                    }
+                    return post;
+                }));
+            };
+
+            const handleShare = (post) => {
+                const code = post.shortCode || post.id;
+                const shareText = `Check out this post by ${post.authorName} on Chronos!\nhttps://chronosc99.netlify.app/#${code}`;
+                
+                // Using fallback text area for better cross-browser clipboard copy support
+                const tempInput = document.createElement('textarea');
+                tempInput.value = shareText;
+                document.body.appendChild(tempInput);
+                tempInput.select();
+                document.execCommand('copy');
+                document.body.removeChild(tempInput);
+                
+                // Show "Copied!" feedback
+                setCopiedPostId(post.id);
+                setTimeout(() => setCopiedPostId(null), 2000);
+            };
+
+            const handleSendDm = (recipientId) => {
+                if (!dmText.trim()) return;
+                
+                if (recipientId === user.uid && profile.dmPermission === 'nobody') {
+                    alert("You have disabled DMs in your settings.");
+                    return;
+                }
+                
+                const newMsg = { sender: user.uid, text: dmText.trim(), timestamp: Date.now() };
+                setMessages(prev => ({
+                    ...prev,
+                    [recipientId]: [...(prev[recipientId] || []), newMsg]
+                }));
+                setDmText('');
+                
+                // Simulate bot reply
+                if (recipientId.startsWith('bot-')) {
+                    setTimeout(() => {
+                        const botReplies = ["That's awesome!", "I'm a bot, but I love chatting.", "Tell me more!", "Hello!"];
+                        const replyMsg = { sender: recipientId, text: botReplies[Math.floor(Math.random() * botReplies.length)], timestamp: Date.now() };
+                        setMessages(curr => ({
+                            ...curr,
+                            [recipientId]: [...(curr[recipientId] || []), replyMsg]
+                        }));
+                    }, 1000);
+                }
+            };
+
+            const startConversationByHandle = () => {
+                if (!dmRecipientHandle.trim()) return;
+                const search = dmRecipientHandle.toLowerCase().replace('@', '');
+                const target = combinedUsers.find(u => u.handle.toLowerCase() === search);
+                
+                if (target) {
+                    setActiveConversation(target.id || target.uid);
+                    setDmRecipientHandle('');
+                } else if (search === profile.handle.toLowerCase()) {
+                    setActiveConversation(user.uid);
+                    setDmRecipientHandle('');
+                } else {
+                    alert("User not found! Try searching for @techguru, @mario_cooks, or another local account handle.");
+                }
+            };
+
+            const displayedPosts = [...posts].filter(post => {
+                // If viewing a specific post via URL hash
+                if (viewedPostHash && viewedPostHash.length > 0) {
+                    return (post.shortCode === viewedPostHash || post.id === viewedPostHash);
+                }
+                
+                // If viewing a specific hashtag
+                if (viewedHashtag) {
+                    const postTags = (post.text.match(/#[a-z0-9_]+/gi) || []).map(t => t.toLowerCase());
+                    return postTags.includes(viewedHashtag);
+                }
+
+                if (activeTab === 'following') return profile.following?.includes(post.authorId);
+                if (activeTab === 'saved') return profile.bookmarks?.includes(post.id);
+                return true; 
+            }).sort((a, b) => {
+                if (activeTab === 'explore' && !viewedPostHash && !viewedHashtag) {
+                   const aMatches = a.tag && profile.interests?.includes(a.tag);
+                   const bMatches = b.tag && profile.interests?.includes(b.tag);
+                   if (aMatches && !bMatches) return -1;
+                   if (!aMatches && bMatches) return 1;
+                }
+                return b.timestamp - a.timestamp; 
+            });
+
+            const searchResults = searchQuery.trim() 
+                ? combinedUsers.filter(u => 
+                    u.name?.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                    u.handle?.toLowerCase().includes(searchQuery.toLowerCase())
+                  )
+                : [];
+                
+            const searchResultsHashtags = searchQuery.trim() 
+                ? Array.from(new Set(posts.flatMap(p => (p.text.match(/#[a-z0-9_]+/gi) || []).map(t => t.toLowerCase()))))
+                  .filter(tag => tag.includes(searchQuery.toLowerCase().startsWith('#') ? searchQuery.toLowerCase() : `#${searchQuery.toLowerCase()}`))
+                : [];
+
+            if (!activeUid) {
+                return (
+                    <div className="min-h-screen bg-black font-sans text-white flex flex-col items-center justify-center p-4">
+                        <div className="w-full max-w-md bg-gray-950 border border-gray-800 rounded-[2.5rem] p-8 shadow-2xl">
+                            <div className="text-center mb-8">
+                                <h1 className="text-5xl font-black tracking-tighter mb-2">CHRONOS</h1>
+                                <p className="text-gray-400">Sign in to join the conversation.</p>
+                            </div>
+                            
+                            {localAccounts.length > 0 && (
+                                <div className="mb-8">
+                                    <h3 className="text-sm font-bold text-gray-500 uppercase tracking-widest mb-4">Select Account</h3>
+                                    <div className="space-y-3 max-h-[250px] overflow-y-auto custom-scrollbar pr-2">
+                                        {localAccounts.map(acc => (
+                                            <div key={acc.uid} onClick={() => switchAccount(acc.uid)} className="flex items-center space-x-4 p-3 bg-gray-900 hover:bg-gray-800 rounded-2xl cursor-pointer transition-colors border border-gray-800 hover:border-blue-500/50">
+                                                {renderAvatar(acc.pfp, acc.name?.charAt(0), "w-12 h-12")}
+                                                <div className="flex-1 overflow-hidden">
+                                                    <p className="font-bold truncate">{acc.name}</p>
+                                                    <p className="text-gray-500 text-xs truncate">@{acc.handle}</p>
+                                                </div>
+                                                <svg className="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"></path></svg>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="space-y-4">
+                                <div id="google-button-div" className="w-full flex justify-center mb-4"></div>
+                                
+                                <div className="relative flex items-center py-2">
+                                    <div className="flex-grow border-t border-gray-800"></div>
+                                    <span className="flex-shrink-0 mx-4 text-gray-500 text-sm">or</span>
+                                    <div className="flex-grow border-t border-gray-800"></div>
+                                </div>
+
+                                <button onClick={createLocalAccount} className="w-full py-4 bg-gray-900 text-white rounded-full font-bold hover:bg-gray-800 border border-gray-800 transition-colors">
+                                    Create Local Account
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen bg-black font-sans text-white flex justify-center">
+                  {/* Left Sidebar */}
+                  <nav className="hidden lg:flex flex-col w-64 p-4 border-r border-gray-800 sticky top-0 h-screen">
+                    <h1 className="text-3xl font-black mb-8 px-2 tracking-tighter text-white cursor-pointer" onClick={() => { setViewedPostHash(''); setViewedHashtag(null); setActiveTab('explore'); }}>CHRONOS</h1>
+                    <div className="space-y-2 flex-1">
+                      <button onClick={() => { setViewedPostHash(''); setViewedHashtag(null); setActiveTab('explore'); }} className={`flex items-center space-x-4 w-full p-3 rounded-full transition text-xl ${activeTab === 'explore' && !viewedPostHash && !viewedHashtag ? 'font-black bg-gray-900' : 'font-medium hover:bg-gray-900'}`}>
+                        <span>Explore</span>
+                      </button>
+                      <button onClick={() => { setViewedPostHash(''); setViewedHashtag(null); setActiveTab('following'); }} className={`flex items-center space-x-4 w-full p-3 rounded-full transition text-xl ${activeTab === 'following' && !viewedPostHash && !viewedHashtag ? 'font-black bg-gray-900' : 'font-medium hover:bg-gray-900'}`}>
+                        <span>Following</span>
+                      </button>
+                      <button onClick={() => { setViewedPostHash(''); setViewedHashtag(null); setActiveTab('saved'); }} className={`flex items-center space-x-4 w-full p-3 rounded-full transition text-xl ${activeTab === 'saved' && !viewedPostHash && !viewedHashtag ? 'font-black bg-gray-900' : 'font-medium hover:bg-gray-900'}`}>
+                        <span>Saved</span>
+                      </button>
+                      <button onClick={() => { setViewedPostHash(''); setViewedHashtag(null); setActiveTab('messages'); }} className={`flex items-center space-x-4 w-full p-3 rounded-full transition text-xl ${activeTab === 'messages' && !viewedPostHash && !viewedHashtag ? 'font-black bg-gray-900' : 'font-medium hover:bg-gray-900'}`}>
+                        <span>Messages</span>
+                      </button>
+                      <button onClick={() => { setViewedPostHash(''); setViewedHashtag(null); setActiveTab('settings'); }} className={`flex items-center space-x-4 w-full p-3 rounded-full transition text-xl ${activeTab === 'settings' && !viewedPostHash && !viewedHashtag ? 'font-black bg-gray-900' : 'font-medium hover:bg-gray-900'}`}>
+                        <span>Settings</span>
+                      </button>
+                      <button onClick={() => setShowSettings(true)} className="flex items-center space-x-4 w-full p-3 hover:bg-gray-900 rounded-full transition text-xl font-medium">
+                        <span>Profile</span>
+                      </button>
+                    </div>
+                    <div onClick={() => setShowSettings(true)} className="p-3 hover:bg-gray-900 rounded-full cursor-pointer flex items-center space-x-3 transition">
+                      {renderAvatar(profile.pfp, profile.name?.charAt(0), "w-10 h-10 text-lg")}
+                      <div className="flex-1 overflow-hidden">
+                         <div className="flex items-center space-x-1">
+                           <p className="font-bold truncate">{profile.name}</p>
+                           {profile.isVerified && <span className="text-blue-400 text-xs">✓</span>}
+                         </div>
+                         <p className="text-gray-500 text-xs">@{profile.handle}</p>
+                      </div>
+                    </div>
+                  </nav>
+
+                  {/* Main Content */}
+                  <main className="flex-1 max-w-2xl border-x border-gray-800 min-h-screen pb-20">
+                    <div className="sticky top-0 bg-black/80 backdrop-blur-md z-20 border-b border-gray-800">
+                      {viewedPostHash ? (
+                         <div className="p-4 flex items-center">
+                            <button onClick={() => { window.location.hash = ''; setViewedPostHash(''); }} className="mr-4 hover:bg-gray-900 p-2 rounded-full transition">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+                            </button>
+                            <h2 className="text-xl font-bold">Post #{viewedPostHash}</h2>
+                         </div>
+                      ) : viewedHashtag ? (
+                         <div className="p-4 flex items-center">
+                            <button onClick={() => setViewedHashtag(null)} className="mr-4 hover:bg-gray-900 p-2 rounded-full transition">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+                            </button>
+                            <h2 className="text-xl font-bold">{viewedHashtag}</h2>
+                         </div>
+                      ) : !['messages', 'settings'].includes(activeTab) ? (
+                          <div className="flex justify-around p-0">
+                            <button 
+                              onClick={() => setActiveTab('explore')}
+                              className={`flex-1 py-4 text-sm font-bold transition ${activeTab === 'explore' ? 'text-white border-b-4 border-blue-500' : 'text-gray-500 hover:bg-gray-900'}`}
+                            >
+                              Explore
+                            </button>
+                            <button 
+                              onClick={() => setActiveTab('following')}
+                              className={`flex-1 py-4 text-sm font-bold transition ${activeTab === 'following' ? 'text-white border-b-4 border-blue-500' : 'text-gray-500 hover:bg-gray-900'}`}
+                            >
+                              Following
+                            </button>
+                            <button 
+                              onClick={() => setActiveTab('saved')}
+                              className={`flex-1 py-4 text-sm font-bold transition ${activeTab === 'saved' ? 'text-white border-b-4 border-blue-500' : 'text-gray-500 hover:bg-gray-900'}`}
+                            >
+                              Saved
+                            </button>
+                          </div>
+                      ) : (
+                          <div className="p-4 border-b border-gray-800 flex items-center">
+                              <h2 className="text-xl font-bold capitalize">{activeTab}</h2>
+                          </div>
+                      )}
+                    </div>
+
+                    {/* Composer - Only show if not viewing a specific post */}
+                    {!viewedPostHash && !viewedHashtag && !['messages', 'settings'].includes(activeTab) && (
+                        <div className="p-4 border-b border-gray-800">
+                          <form onSubmit={handlePostSubmit}>
+                            <div className="flex space-x-4">
+                              {renderAvatar(profile.pfp, profile.name?.charAt(0), "w-12 h-12 text-xl shadow-lg shadow-blue-900/20")}
+                              <div className="flex-1">
+                                <textarea 
+                                  className="w-full bg-transparent text-xl outline-none resize-none placeholder-gray-600"
+                                  placeholder={activeTab === 'following' ? "Share with your circle..." : "What's on your mind?"}
+                                  rows="3"
+                                  value={newPostText}
+                                  onChange={(e) => setNewPostText(e.target.value)}
+                                />
+
+                                {/* Tag Selection */}
+                                <div className="flex flex-wrap gap-2 mt-2 mb-2">
+                                  {AVAILABLE_TAGS.map(tag => (
+                                    <button 
+                                      key={tag}
+                                      type="button"
+                                      onClick={() => setSelectedPostTag(tag === selectedPostTag ? '' : tag)}
+                                      className={`text-[10px] px-3 py-1 rounded-full font-bold transition-colors ${selectedPostTag === tag ? 'bg-blue-500 text-white' : 'bg-gray-900 text-gray-400 hover:bg-gray-800'}`}
+                                    >
+                                      {tag}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                {selectedImage && (
+                                  <div className="relative mt-2 rounded-2xl overflow-hidden border border-gray-800 shadow-inner">
+                                    <img src={selectedImage} className="w-full h-auto max-h-80 object-cover" alt="Preview" />
+                                    <button type="button" onClick={() => setSelectedImage(null)} className="absolute top-2 right-2 bg-black/70 p-2 rounded-full hover:bg-black transition text-white">
+                                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                    </button>
+                                  </div>
+                                )}
+                                <div className="flex justify-between items-center mt-4">
+                                  <label className="cursor-pointer p-2 hover:bg-blue-900/20 rounded-full transition text-blue-400 group">
+                                    <svg className="w-6 h-6 group-hover:scale-110 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                                    <input type="file" className="hidden" accept="image/*" onChange={handleImageSelect} />
+                                  </label>
+                                  <button type="submit" disabled={!newPostText.trim()} className="bg-blue-500 text-white px-8 py-2 rounded-full font-bold hover:bg-blue-600 disabled:opacity-50 transition shadow-lg shadow-blue-500/20 active:scale-95">Post</button>
+                                </div>
+                              </div>
+                            </div>
+                          </form>
+                        </div>
+                    )}
+
+                    {/* Posts Feed */}
+                    {!['messages', 'settings'].includes(activeTab) && (
+                        <div className="divide-y divide-gray-800">
+                          {displayedPosts.length === 0 ? (
+                            <div className="p-20 text-center">
+                              <p className="text-gray-500">
+                                {viewedPostHash ? "This post doesn't exist or was deleted." : viewedHashtag ? `No posts found with ${viewedHashtag}.` : activeTab === 'following' ? "You aren't following anyone yet. Explore to find people!" : activeTab === 'saved' ? "You haven't saved any posts yet." : "The timeline is empty. Start the conversation!"}
+                              </p>
+                            </div>
+                      ) : (
+                        displayedPosts.map((post) => (
+                          <div key={post.id} className="p-4 hover:bg-gray-900/20 transition-colors">
+                            <div className="flex space-x-3">
+                              {renderAvatar(post.authorPfp, post.authorName?.charAt(0), "w-12 h-12 text-xl shadow-md")}
+                              <div className="flex-1">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center space-x-1 flex-wrap">
+                                        <span className="font-bold hover:underline cursor-pointer">{post.authorName}</span>
+                                        {post.isVerified && <span className="text-blue-400 text-xs">✓</span>}
+                                        <span className="text-gray-500 text-xs font-normal">@{post.authorHandle || 'anon'}</span>
+                                        <span className="text-gray-600 text-xs font-normal mx-1">·</span>
+                                        <span className="text-gray-500 text-xs font-mono">#{post.shortCode || post.id.slice(-6)}</span>
+                                        {post.tag && (
+                                          <span className="ml-2 text-[9px] bg-gray-800 text-gray-300 px-2 py-0.5 rounded-full uppercase tracking-wider">{post.tag}</span>
+                                        )}
+                                    </div>
+                                </div>
+                                <div className="mt-1 text-[15px] leading-relaxed text-gray-200 whitespace-pre-wrap">{renderPostText(post.text)}</div>
+                                {post.imageUrl && (
+                                  <div className="mt-3 rounded-2xl border border-gray-800 overflow-hidden shadow-sm">
+                                     <img src={post.imageUrl} className="w-full h-auto max-h-96 object-cover" alt="Content" loading="lazy" />
+                                  </div>
+                                )}
+                                
+                                {/* Post Action Bar */}
+                                <div className="flex items-center justify-between mt-4 text-gray-500">
+                                  <div className="flex items-center space-x-8">
+                                      <button onClick={() => setActiveCommentsPost(activeCommentsPost === post.id ? null : post.id)} className="flex items-center space-x-2 hover:text-blue-400 transition-colors group">
+                                        <div className="p-2 rounded-full group-hover:bg-blue-900/30">
+                                           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"></path></svg>
+                                        </div>
+                                        <span className="text-xs">{post.comments?.length || 0}</span>
+                                      </button>
+                                      
+                                      <button onClick={() => handleLike(post.id)} className={`flex items-center space-x-2 transition-colors group ${post.likedBy?.includes(user.uid) ? 'text-red-500' : 'hover:text-red-500'}`}>
+                                        <div className="p-2 rounded-full group-hover:bg-red-900/30">
+                                           <svg className="w-5 h-5" fill={post.likedBy?.includes(user.uid) ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"></path></svg>
+                                        </div>
+                                        <span className="text-xs">{post.likes || 0}</span>
+                                      </button>
+
+                                      <button onClick={() => handleBookmark(post.id)} className={`flex items-center space-x-2 transition-colors group ${profile.bookmarks?.includes(post.id) ? 'text-blue-500' : 'hover:text-blue-500'}`}>
+                                        <div className="p-2 rounded-full group-hover:bg-blue-900/30">
+                                            <svg className="w-5 h-5" fill={profile.bookmarks?.includes(post.id) ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"></path></svg>
+                                        </div>
+                                      </button>
+                                      
+                                      <button onClick={() => handleShare(post)} className="flex items-center space-x-2 hover:text-green-500 transition-colors group relative">
+                                        <div className="p-2 rounded-full group-hover:bg-green-900/30">
+                                           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"></path></svg>
+                                        </div>
+                                        {copiedPostId === post.id && (
+                                           <span className="absolute -top-8 left-1/2 -translate-x-1/2 text-[10px] bg-gray-800 text-white px-2 py-1 rounded shadow-lg whitespace-nowrap animate-in fade-in slide-in-from-bottom-1">Copied!</span>
+                                        )}
+                                      </button>
+                                  </div>
+
+                                  {/* Delete Button (Only for author) */}
+                                  {post.authorId === user.uid && (
+                                      <button onClick={() => handleDeletePost(post.id)} className="p-2 rounded-full hover:bg-red-900/30 hover:text-red-500 transition-colors group" title="Delete Post">
+                                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                      </button>
+                                  )}
+                                </div>
+                                
+                                {/* Comments Section */}
+                                {activeCommentsPost === post.id && (
+                                  <div className="mt-4 border-t border-gray-800 pt-4 space-y-4">
+                                    <div className="space-y-3">
+                                      {post.comments.map((c, i) => (
+                                        <div key={i} className="text-sm flex flex-col bg-gray-900/40 p-3 rounded-xl border border-gray-800">
+                                           <span className="font-bold text-gray-300 text-xs mb-1">{c.authorName}</span>
+                                           <span className="text-gray-200">{c.text}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                    <div className="flex gap-2 items-center bg-gray-900 rounded-full px-4 py-1 border border-gray-800 focus-within:border-blue-500 transition-colors">
+                                      <input className="flex-1 bg-transparent py-1 text-sm outline-none" placeholder="Reply to this thread..." value={commentText} onChange={e => setCommentText(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleAddComment(post.id)} />
+                                      <button onClick={() => handleAddComment(post.id)} className="text-blue-500 text-sm font-bold disabled:opacity-50" disabled={!commentText.trim()}>Reply</button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                        </div>
+                    )}
+
+                    {/* Messages View */}
+                    {activeTab === 'messages' && !viewedPostHash && !viewedHashtag && (
+                        <div className="h-full flex flex-col min-h-[500px]">
+                            {!activeConversation ? (
+                                <div className="p-4 flex-1">
+                                    <div className="mb-6 flex gap-2">
+                                        <input 
+                                            type="text" 
+                                            placeholder="Enter username to message (e.g. @techguru)" 
+                                            className="flex-1 bg-gray-900 border border-gray-800 rounded-full py-2 px-4 outline-none focus:border-blue-500 transition-colors"
+                                            value={dmRecipientHandle}
+                                            onChange={(e) => setDmRecipientHandle(e.target.value)}
+                                            onKeyDown={e => e.key === 'Enter' && startConversationByHandle()}
+                                        />
+                                        <button onClick={startConversationByHandle} className="bg-blue-500 text-white px-4 py-2 rounded-full font-bold hover:bg-blue-600 transition-colors">Chat</button>
+                                    </div>
+                                    <h3 className="font-bold text-gray-500 mb-4 px-2 uppercase text-xs tracking-wider">Your Conversations</h3>
+                                    <div className="space-y-2">
+                                        {Object.keys(messages).length === 0 ? (
+                                            <p className="text-gray-600 px-2 italic text-sm">No messages yet. Search a username above to start!</p>
+                                        ) : (
+                                            Object.keys(messages).map(userId => {
+                                                const chatUser = combinedUsers.find(u => (u.id === userId || u.uid === userId)) || (userId === user.uid ? profile : { name: 'Unknown', handle: 'unknown' });
+                                                const lastMsg = messages[userId][messages[userId].length - 1];
+                                                return (
+                                                    <div key={userId} onClick={() => setActiveConversation(userId)} className="flex items-center justify-between p-3 bg-gray-900/40 hover:bg-gray-900 rounded-2xl cursor-pointer transition-colors border border-gray-800/50">
+                                                        <div className="flex items-center space-x-3">
+                                                            {renderAvatar(chatUser.pfp, chatUser.name?.charAt(0), "w-12 h-12")}
+                                                            <div>
+                                                                <p className="font-bold text-sm">{chatUser.name}</p>
+                                                                <p className="text-gray-500 text-xs">@{chatUser.handle}</p>
+                                                            </div>
+                                                        </div>
+                                                        <div className="text-right max-w-[150px]">
+                                                            <p className="text-xs text-gray-400 truncate">{lastMsg?.text}</p>
+                                                        </div>
+                                                    </div>
+                                                )
+                                            })
+                                        )}
+                                    </div>
+                                </div>
+                            ) : (() => {
+                                const chatUser = combinedUsers.find(u => (u.id === activeConversation || u.uid === activeConversation)) || (activeConversation === user.uid ? profile : { name: 'Unknown', handle: 'unknown' });
+                                const chatHistory = messages[activeConversation] || [];
+                                return (
+                                    <div className="flex flex-col h-[70vh]">
+                                        <div className="p-4 border-b border-gray-800 flex items-center space-x-3 bg-gray-900/30">
+                                            <button onClick={() => setActiveConversation(null)} className="p-2 hover:bg-gray-800 rounded-full transition text-blue-400">
+                                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"></path></svg>
+                                            </button>
+                                            {renderAvatar(chatUser.pfp, chatUser.name?.charAt(0), "w-10 h-10")}
+                                            <div>
+                                                <p className="font-bold text-sm">{chatUser.name}</p>
+                                                <p className="text-xs text-gray-500">@{chatUser.handle}</p>
+                                            </div>
+                                        </div>
+                                        <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar bg-black">
+                                            {chatHistory.length === 0 && <p className="text-center text-gray-600 italic mt-10 text-sm">Start of conversation with @{chatUser.handle}</p>}
+                                            {chatHistory.map((msg, i) => {
+                                                const isMe = msg.sender === user.uid;
+                                                return (
+                                                    <div key={i} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                                                        <div className={`max-w-[85%] p-3 rounded-2xl text-sm ${isMe ? 'bg-blue-600 text-white rounded-br-sm' : 'bg-gray-800 text-gray-200 rounded-bl-sm'}`}>
+                                                            {msg.text}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                        <div className="p-4 border-t border-gray-800 bg-black">
+                                            <div className="flex gap-2">
+                                                <input 
+                                                    type="text" 
+                                                    placeholder="Send a message..." 
+                                                    className="flex-1 bg-gray-900 border border-gray-800 rounded-full py-3 px-5 outline-none focus:border-blue-500 transition-colors text-sm"
+                                                    value={dmText}
+                                                    onChange={(e) => setDmText(e.target.value)}
+                                                    onKeyDown={e => e.key === 'Enter' && handleSendDm(activeConversation)}
+                                                />
+                                                <button onClick={() => handleSendDm(activeConversation)} className="bg-blue-500 text-white px-5 py-2 rounded-full font-bold disabled:opacity-50 text-sm" disabled={!dmText.trim()}>Send</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+                        </div>
+                    )}
+
+                    {/* Settings View */}
+                    {activeTab === 'settings' && !viewedPostHash && !viewedHashtag && (
+                        <div className="p-6 space-y-8 animate-in fade-in">
+                            <div className="bg-gray-900/40 p-6 rounded-3xl border border-gray-800">
+                                <h3 className="text-xl font-bold mb-4 flex items-center space-x-2">
+                                    <svg className="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+                                    <span>Privacy & Messaging</span>
+                                </h3>
+                                <div className="space-y-4">
+                                    <div className="flex justify-between items-center">
+                                        <div className="pr-4">
+                                            <p className="font-bold text-gray-200">Who can message you?</p>
+                                            <p className="text-xs text-gray-500">Control who can send you direct messages.</p>
+                                        </div>
+                                        <select 
+                                            value={profile.dmPermission || 'everyone'}
+                                            onChange={(e) => setProfile(p => ({ ...p, dmPermission: e.target.value }))}
+                                            className="bg-black border border-gray-700 text-sm rounded-lg px-3 py-2 outline-none focus:border-blue-500"
+                                        >
+                                            <option value="everyone">Everyone</option>
+                                            <option value="nobody">Nobody</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-gray-900/40 p-6 rounded-3xl border border-gray-800">
+                                <h3 className="text-xl font-bold mb-4 flex items-center space-x-2">
+                                    <svg className="w-5 h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                                    <span>Wellness & Safety</span>
+                                </h3>
+                                <div className="space-y-4">
+                                    <div className="flex justify-between items-center">
+                                        <div className="pr-4">
+                                            <p className="font-bold text-gray-200">Safe Mode</p>
+                                            <p className="text-xs text-gray-500">Filters out potentially harsh words from your feed.</p>
+                                        </div>
+                                        <button 
+                                            onClick={() => setProfile(p => ({ ...p, safeMode: p.safeMode === false ? true : false }))}
+                                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${profile.safeMode !== false ? 'bg-green-500' : 'bg-gray-700'}`}
+                                        >
+                                            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${profile.safeMode !== false ? 'translate-x-6' : 'translate-x-1'}`} />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div className="bg-gray-900/40 p-6 rounded-3xl border border-gray-800">
+                                <h3 className="text-xl font-bold mb-4 flex items-center space-x-2">
+                                    <svg className="w-5 h-5 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 002-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
+                                    <span>Account & Data</span>
+                                </h3>
+                                <div className="space-y-4">
+                                    <div className="flex justify-between items-center border-b border-gray-800 pb-4">
+                                        <div className="pr-4">
+                                            <p className="font-bold text-gray-200">Switch Account</p>
+                                            <p className="text-xs text-gray-500">Log out and return to the account selection screen.</p>
+                                        </div>
+                                        <button 
+                                            onClick={logOut}
+                                            className="px-4 py-2 bg-gray-800 text-white hover:bg-gray-700 rounded-xl font-bold transition-colors text-sm whitespace-nowrap"
+                                        >
+                                            Log Out
+                                        </button>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <div className="pr-4">
+                                            <p className="font-bold text-gray-200">Clear Local Data</p>
+                                            <p className="text-xs text-gray-500">Deletes all your saved posts, profile, and messages from this browser.</p>
+                                        </div>
+                                        <button 
+                                            onClick={() => {
+                                                if(window.confirm('Are you sure? This cannot be undone!')) {
+                                                    localStorage.clear();
+                                                    window.location.reload();
+                                                }
+                                            }}
+                                            className="px-4 py-2 bg-red-900/30 text-red-500 hover:bg-red-900/60 rounded-xl font-bold transition-colors text-sm whitespace-nowrap"
+                                        >
+                                            Reset App
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                  </main>
+
+                  {/* Right Sidebar - Search */}
+                  <aside className="hidden xl:flex flex-col w-80 p-4 space-y-6 sticky top-0 h-screen overflow-y-auto">
+                    <div className="relative group">
+                      <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none">
+                        <svg className="w-5 h-5 text-gray-500 group-focus-within:text-blue-500 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                      </div>
+                      <input 
+                        type="text" 
+                        placeholder="Search Chronos Users" 
+                        className="w-full bg-gray-900 border border-transparent focus:border-blue-500 focus:bg-black rounded-full py-3 px-12 outline-none text-sm transition-all shadow-md"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                      />
+                      {searchQuery && (
+                        <button onClick={() => setSearchQuery('')} className="absolute inset-y-0 right-4 flex items-center text-gray-500 hover:text-white transition-colors">
+                          <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd"></path></svg>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Real-time Search Results */}
+                    {searchQuery && (
+                      <div className="bg-black border border-gray-800 rounded-3xl overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+                        {searchResultsHashtags.length > 0 && (
+                            <div className="border-b border-gray-800">
+                                <h3 className="px-5 py-3 font-black text-sm text-gray-400 uppercase tracking-wider bg-gray-900/40">Hashtags</h3>
+                                <div className="max-h-[200px] overflow-y-auto custom-scrollbar">
+                                    {searchResultsHashtags.map(tag => (
+                                        <div 
+                                            key={tag} 
+                                            onClick={() => { setViewedHashtag(tag); setSearchQuery(''); setViewedPostHash(''); }} 
+                                            className="px-5 py-3 hover:bg-gray-900/60 cursor-pointer transition-colors flex items-center space-x-3"
+                                        >
+                                            <div className="w-8 h-8 rounded-full bg-blue-900/30 text-blue-500 flex items-center justify-center font-bold text-lg">#</div>
+                                            <span className="font-bold text-gray-200">{tag}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        <h3 className="px-5 py-3 font-black text-sm text-gray-400 uppercase tracking-wider bg-gray-900/40 border-b border-gray-800 flex items-center justify-between">
+                          <span>Users</span>
+                          <span className="text-xs font-normal text-gray-500">{searchResults.length} found</span>
+                        </h3>
+                        <div className="divide-y divide-gray-800 max-h-[300px] overflow-y-auto custom-scrollbar">
+                          {searchResults.length === 0 ? (
+                            <div className="p-10 text-gray-500 text-sm text-center italic">No users found</div>
+                          ) : (
+                            searchResults.map(u => (
+                              <div key={u.id || u.uid} className="p-4 hover:bg-gray-900/60 flex items-center justify-between group transition-colors">
+                                <div className="flex items-center space-x-3 overflow-hidden">
+                                    {renderAvatar(u.pfp, u.name?.charAt(0), "w-10 h-10 text-sm")}
+                                    <div className="overflow-hidden">
+                                        <div className="text-sm font-bold flex items-center gap-1">
+                                            <span className="truncate">{u.name}</span>
+                                            {u.isVerified && <span className="text-blue-400 text-[10px]">✓</span>}
+                                        </div>
+                                        <div className="text-gray-500 text-xs truncate">@{u.handle}</div>
+                                    </div>
+                                </div>
+                                {user && (u.id || u.uid) !== user.uid && (
+                                    <button 
+                                        onClick={() => toggleFollow(u.id || u.uid)}
+                                        className={`text-xs px-4 py-1.5 rounded-full font-bold transition-all transform active:scale-95 ${profile.following?.includes(u.id || u.uid) ? 'bg-white text-black border border-white' : 'bg-blue-500 text-white hover:bg-blue-600'}`}
+                                    >
+                                        {profile.following?.includes(u.id || u.uid) ? 'Following' : 'Follow'}
+                                    </button>
+                                )}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="bg-gray-900/40 rounded-3xl p-5 border border-gray-800/50">
+                      <h3 className="font-black text-xl mb-5 tracking-tight">Trending</h3>
+                      <div className="space-y-5">
+                        <div className="group cursor-pointer" onClick={() => { setViewedHashtag('#chronosbeta'); setViewedPostHash(''); }}>
+                          <p className="text-[11px] text-gray-500 font-medium">Technology · Trending</p>
+                          <p className="font-bold text-gray-100 group-hover:text-blue-400 transition-colors">#ChronosBeta</p>
+                          <p className="text-[11px] text-gray-500">12.8k posts</p>
+                        </div>
+                        <div className="group cursor-pointer" onClick={() => { setViewedHashtag('#connection'); setViewedPostHash(''); }}>
+                          <p className="text-[11px] text-gray-500 font-medium">Social · Global</p>
+                          <p className="font-bold text-gray-100 group-hover:text-blue-400 transition-colors">#Connection</p>
+                          <p className="text-[11px] text-gray-500">8.2k posts</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="px-4 text-[11px] text-gray-600 flex flex-wrap gap-x-4 gap-y-2">
+                        <span className="hover:underline cursor-pointer">Terms of Service</span>
+                        <span className="hover:underline cursor-pointer">Privacy Policy</span>
+                        <span className="hover:underline cursor-pointer">Accessibility</span>
+                        <span>© 2024 Chronos Local</span>
+                    </div>
+                  </aside>
+
+                  {/* Profile Settings Modal */}
+                  {showSettings && (
+                    <div className="fixed inset-0 bg-blue-900/10 backdrop-blur-md flex items-center justify-center z-50 p-4 animate-in fade-in">
+                      <div className="bg-black border border-gray-800 rounded-[2.5rem] w-full max-w-md p-8 shadow-2xl max-h-screen overflow-y-auto">
+                        <h3 className="text-3xl font-black mb-2 tracking-tighter">Your Identity</h3>
+                        <p className="text-gray-500 text-sm mb-8">Update how you appear on the timeline.</p>
+                        <div className="space-y-6">
+                          <div className="flex flex-col items-center justify-center mb-6">
+                            <div className="relative group cursor-pointer">
+                              {renderAvatar(tempPfp, tempName?.charAt(0), "w-24 h-24 text-4xl shadow-xl")}
+                              <label className="absolute inset-0 flex items-center justify-center bg-black/60 rounded-full opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer">
+                                <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                                <input type="file" className="hidden" accept="image/*" onChange={handlePfpSelect} />
+                              </label>
+                            </div>
+                            <span className="text-xs text-gray-500 mt-2">Tap to change avatar</span>
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1">Display Name</label>
+                            <input 
+                              type="text" 
+                              className="w-full p-4 mt-2 bg-gray-900 border border-transparent focus:border-blue-500 rounded-2xl outline-none transition-all text-lg font-bold"
+                              value={tempName}
+                              onChange={(e) => setTempName(e.target.value)}
+                              maxLength={15}
+                              placeholder="Your Name"
+                            />
+                          </div>
+                          <div className="bg-gray-900/50 p-4 rounded-2xl border border-gray-800">
+                            <p className="text-xs text-gray-400 mb-1">Your auto-handle:</p>
+                            <p className="text-blue-400 font-mono font-bold text-lg italic">@{tempName.trim().toLowerCase().replace(/\s/g, '') || 'handle'}</p>
+                          </div>
+                          <div className="flex space-x-3 pt-4">
+                            <button onClick={() => setShowSettings(false)} className="flex-1 py-4 border border-gray-700 rounded-full font-bold hover:bg-gray-900 transition-colors">Back</button>
+                            <button onClick={updateProfile} className="flex-1 py-4 bg-white text-black rounded-full font-bold hover:bg-gray-200 transition-colors shadow-lg active:scale-95">Save</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Onboarding Modal for New Users */}
+                  {showOnboarding && (
+                    <div className="fixed inset-0 bg-black/90 backdrop-blur-sm z-50 flex flex-col items-center justify-center p-4">
+                      <div className="w-full max-w-xl bg-gray-950 border border-gray-800 rounded-[2rem] p-8 shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto custom-scrollbar">
+                        <h2 className="text-4xl font-black mb-2 tracking-tighter text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-indigo-500">Welcome to Chronos</h2>
+                        <p className="text-gray-400 mb-8">Let's set up your profile and find what you love.</p>
+                        
+                        <div className="flex flex-col items-center justify-center mb-8">
+                          <div className="relative group cursor-pointer">
+                            {renderAvatar(tempPfp, tempName?.charAt(0), "w-28 h-28 text-5xl shadow-2xl border-4 border-gray-900")}
+                            <label className="absolute inset-0 flex items-center justify-center bg-black/60 rounded-full opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer">
+                              <svg className="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                              <input type="file" className="hidden" accept="image/*" onChange={handlePfpSelect} />
+                            </label>
+                          </div>
+                          <span className="text-sm font-bold text-gray-500 mt-3">Upload Profile Picture</span>
+                        </div>
+
+                        <div className="w-full mb-6">
+                            <input 
+                              type="text" 
+                              className="w-full p-4 bg-gray-900 border border-gray-800 rounded-2xl outline-none focus:border-blue-500 transition-all text-lg font-bold text-center"
+                              value={tempName}
+                              onChange={(e) => setTempName(e.target.value)}
+                              maxLength={15}
+                              placeholder="Enter your Display Name"
+                            />
+                        </div>
+
+                        <h3 className="font-bold text-lg mb-3">Pick your interests</h3>
+                        <p className="text-xs text-gray-500 mb-4">Select at least one to personalize your Explore feed.</p>
+                        <div className="flex flex-wrap gap-3 mb-10">
+                          {AVAILABLE_TAGS.map(tag => (
+                            <button
+                              key={tag}
+                              onClick={() => toggleTempInterest(tag)}
+                              className={`px-5 py-2.5 rounded-full font-bold transition-all transform active:scale-95 ${tempInterests.includes(tag) ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-900/30' : 'bg-gray-900 text-gray-400 hover:bg-gray-800 border border-gray-800'}`}
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button 
+                          onClick={completeOnboarding}
+                          disabled={tempInterests.length === 0 || !tempName.trim()}
+                          className="w-full py-4 bg-white text-black rounded-full font-black text-lg hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                        >
+                          Enter Chronos
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
